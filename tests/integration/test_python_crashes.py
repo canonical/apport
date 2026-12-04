@@ -137,6 +137,9 @@ func(42)
             "ProcCmdline",
             "Date",
             "ExecutablePath",
+            "DistroRelease",
+            "Architecture",
+            "Uname",
             "ProcMaps",
             "UserGroups",
         ]
@@ -151,6 +154,9 @@ func(42)
         self.assertIn(
             "func\n    raise Exception(b'This should happen.", pr["Traceback"]
         )
+        self.assertTrue(pr["Uname"].startswith("Linux"))
+        self.assertGreater(len(pr["DistroRelease"]), 5)
+        self.assertNotEqual(pr["Architecture"], "")
 
     def test_existing(self) -> None:
         """Python crash hook overwrites seen existing files."""
