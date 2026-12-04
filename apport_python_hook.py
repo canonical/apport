@@ -119,6 +119,7 @@ def apport_excepthook(
         report["Traceback"] = tb_file.getvalue().strip()
         report.add_proc_info(extraenv=["PYTHONPATH", "PYTHONHOME"])
         report.add_user_info()
+        report.add_os_info()
         # override the ExecutablePath with the script that was actually running
         report["ExecutablePath"] = binary
         if "ExecutableTimestamp" in report:
