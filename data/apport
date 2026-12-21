@@ -31,6 +31,7 @@ import logging
 import os
 import pwd
 import re
+import resource
 import signal
 import socket
 import struct
@@ -252,15 +253,18 @@ def _log_signal_handler(sgn, _unused_frame):
 
 
 def setup_signals():
-    """Install a signal handler for all crash-like signals, so that apport is
-    not called on itself when apport crashed."""
+    """Prevent recursive crash collection without handling native faults in Python."""
+    # In Linux fs/coredump.c, umh_coredump_setup() sets RLIMIT_CORE to 1
+    # and coredump_pipe() skips helpers with that limit. Use the same marker
+    # for socket activation when the hard limit permits it.
+    soft, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    if soft != 1 and hard != 0:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, hard))
 
-    signal.signal(signal.SIGILL, _log_signal_handler)
+    # A Python handler for SIGSEGV, SIGBUS, SIGILL or SIGFPE can return to
+    # the faulting instruction forever without running the Python callback.
     signal.signal(signal.SIGABRT, _log_signal_handler)
-    signal.signal(signal.SIGFPE, _log_signal_handler)
-    signal.signal(signal.SIGSEGV, _log_signal_handler)
     signal.signal(signal.SIGPIPE, _log_signal_handler)
-    signal.signal(signal.SIGBUS, _log_signal_handler)
 
 
 def write_all(fd: int, data: bytes) -> None:
@@ -1013,8 +1017,8 @@ def process_crash_from_kernel_with_proc_pid(
     """Process crash and return exit code."""
     logger = logging.getLogger()
 
-    check_lock()
     setup_signals()
+    check_lock()
 
     real_user, _ = get_pid_info(proc_pid)
     process_start = get_process_starttime(proc_pid)
