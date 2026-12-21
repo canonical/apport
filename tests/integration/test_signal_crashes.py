@@ -15,6 +15,7 @@ import argparse
 import collections
 import contextlib
 import datetime
+import fcntl
 import grp
 import io
 import os
@@ -209,6 +210,39 @@ class T(unittest.TestCase):
         finally:
             shutil.rmtree(self.report_dir)
             shutil.rmtree(self.workdir)
+
+    def test_apport_native_segfault(self) -> None:
+        """A synchronous fault in the collector must terminate it and free its lock."""
+        script = textwrap.dedent("""\
+            import ctypes
+            import resource
+            import runpy
+            import sys
+
+            libc = ctypes.CDLL(None)
+            # Keep the test independent of the host's core_pattern.
+            if libc.prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
+                raise RuntimeError("could not disable core dumps")
+            resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+            collector = runpy.run_path(sys.argv[1])
+            resource.setrlimit(resource.RLIMIT_CORE, (0, resource.RLIM_INFINITY))
+            collector["setup_signals"]()
+            collector["check_lock"]()
+            print(resource.getrlimit(resource.RLIMIT_CORE)[0], flush=True)
+            # Unlike kill(2), a native fault retries the instruction on return.
+            libc.strlen(None)
+            """)
+        result = subprocess.run(
+            [sys.executable, "-c", script, APPORT_PATH],
+            cwd=self.workdir,
+            stdout=subprocess.PIPE,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(result.returncode, -signal.SIGSEGV)
+        self.assertEqual(result.stdout, b"1\n")
+        with open(os.environ["APPORT_LOCK_FILE"], "r+b") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_empty_core_dump(self) -> None:
         """Empty core dumps do not generate a report."""

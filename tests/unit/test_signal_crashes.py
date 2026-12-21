@@ -15,6 +15,7 @@ import errno
 import io
 import os
 import pathlib
+import resource
 import shutil
 import signal
 import subprocess
@@ -38,6 +39,35 @@ class TestApport(unittest.TestCase):
     """Unit tests for data/apport."""
 
     orig_report_dir: str
+
+    def test_setup_signals_sets_core_pipe_marker(self) -> None:
+        """Mark a collector that was not started by the kernel."""
+        with (
+            unittest.mock.patch.object(
+                apport_binary.resource, "getrlimit", return_value=(0, 8)
+            ),
+            unittest.mock.patch.object(apport_binary.resource, "setrlimit") as limit,
+            unittest.mock.patch.object(apport_binary.signal, "signal") as register,
+        ):
+            apport_binary.setup_signals()
+
+        limit.assert_called_once_with(resource.RLIMIT_CORE, (1, 8))
+        self.assertCountEqual(
+            [call.args[0] for call in register.call_args_list],
+            [signal.SIGABRT, signal.SIGPIPE],
+        )
+
+    def test_setup_signals_preserves_core_limits(self) -> None:
+        """Leave the kernel marker and a zero hard limit alone."""
+        for limits in ((1, 1), (1, resource.RLIM_INFINITY), (0, 0)):
+            with (
+                self.subTest(limits=limits),
+                unittest.mock.patch.object(resource, "getrlimit", return_value=limits),
+                unittest.mock.patch.object(resource, "setrlimit") as limit,
+                unittest.mock.patch.object(signal, "signal"),
+            ):
+                apport_binary.setup_signals()
+                limit.assert_not_called()
 
     @classmethod
     def setUpClass(cls) -> None:
